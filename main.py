@@ -4,6 +4,46 @@
 Stdlib only. The program reads the bundled glyph atlas, lays out six
 stories on a 1024x1024 broadsheet, and writes an indexed PNG with a fixed
 palette order and fixed compression settings, so two runs are byte-identical.
+
+Layout
+------
+The page is a newspaper front page. A 5-pixel rule sits at the top, then the
+masthead line "WORLD NEWS / 4 December 2026" with the date right-aligned and
+a muted slash centred between the two, then a double rule. Below it, six
+story cards fill a two-column by three-row grid. Each card is 452 by 249
+pixels with a 20-pixel inset; cards start at x = 48 and x = 524, and at
+y = 161, 433 and 705. The lead card (Kyiv, top left) has a pale-blue fill
+and a 5-pixel blue bar on its left edge; the other cards have a 2-pixel rule
+across the top instead. A thin rule closes the page at y = 978.
+
+Each card carries a place label, one small line icon at the top right, a
+two-line headline and a two-line detail. The place label and the icon use
+the card's region tint; headlines use the editorial ink and details use the
+body ink. Headlines start at baseline y + 100 with 46-pixel leading;
+details start at baseline y + 190 with 37-pixel leading.
+
+Palette
+-------
+The PNG is indexed with a fixed palette of 76 entries. The first 16 are the
+base swatches, from paper through the editorial ink to the lead blue. After
+them come four region ramps of 15 steps each (Asia, Africa, Oceania,
+Americas), each ramp blending its region colour toward the paper colour in
+steps of 17/255 coverage. The region ink used for a card is the last step
+of its ramp; Europe uses the lead blue directly. Glyph coverage is mapped
+to palette indices through a per-ink shade table: region inks step through
+their ramp, base inks blend toward the background and snap to the nearest
+base swatch by squared colour distance.
+
+Glyphs and determinism
+----------------------
+Glyph shapes and advances come from fonts/front-page-atlas.json.zlib, a
+zlib-compressed JSON atlas built from the bundled Noto fonts. Advances are
+stored in 64ths of a pixel; text is placed by accumulating advances and
+stamping each glyph's coverage mask through the shade table. There is no
+network access, no clock, no randomness and no environment input, so the
+same code always produces the same bytes. The PNG encoder writes filter
+None on every scanline, a fixed palette order, and zlib level 9. Run with
+--check to render twice in one process and confirm the bytes match.
 """
 
 import argparse
@@ -264,6 +304,28 @@ def draw_card(canvas, faces, story, x, y, lead):
                              face, ink, back)
 
 
+def self_test(faces):
+    """Confirm the atlas holds every character the page needs.
+
+    Runs on every render so a missing glyph fails fast instead of
+    producing a page with a hole in it. Returns the sorted character
+    set, which the --check output can show.
+    """
+    needed = set("WORLD NEWS/4 December 2026")
+    for story in STORIES:
+        for field in ("place", "title", "body"):
+            # Newlines only pin line breaks; they are never drawn.
+            needed.update(ch for ch in story[field] if ch != "\n")
+    missing = {}
+    for face_name, face in faces.items():
+        absent = sorted(ch for ch in needed if ch not in face)
+        if absent:
+            missing[face_name] = "".join(absent)
+    if missing:
+        raise ValueError(f"atlas missing glyphs: {missing}")
+    return "".join(sorted(needed))
+
+
 def draw_masthead(canvas, faces):
     """Top rule, WORLD NEWS / date line, and the double rule below it."""
     canvas.fill_rect(MARGIN, 35, RIGHT - MARGIN, 5, INK)
@@ -283,6 +345,7 @@ def draw_masthead(canvas, faces):
 
 def compose():
     faces = load_typefaces()
+    self_test(faces)
     canvas = Canvas()
     draw_masthead(canvas, faces)
     for number, story in enumerate(STORIES):
@@ -316,10 +379,19 @@ def encode_png(pixels):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("/output/entry.png"))
+    parser.add_argument("--check", action="store_true",
+                        help="render twice and confirm the bytes match")
     args = parser.parse_args()
     content = encode_png(compose())
     if len(content) > 1024 * 1024:
         raise ValueError("PNG exceeds 1 MiB")
+    if args.check:
+        again = encode_png(compose())
+        if again != content:
+            raise ValueError("renders differ between runs")
+        import hashlib
+        print(f"deterministic: {hashlib.sha256(content).hexdigest()} "
+              f"{len(content)} bytes")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(content)
 
