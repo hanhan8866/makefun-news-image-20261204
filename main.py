@@ -264,9 +264,8 @@ def draw_card(canvas, faces, story, x, y, lead):
                              face, ink, back)
 
 
-def compose():
-    faces = load_typefaces()
-    canvas = Canvas()
+def draw_masthead(canvas, faces):
+    """Top rule, WORLD NEWS / date line, and the double rule below it."""
     canvas.fill_rect(MARGIN, 35, RIGHT - MARGIN, 5, INK)
     masthead, date = "WORLD NEWS", "4 December 2026"
     masthead_end = MARGIN + (measure(masthead, faces["masthead"]) + 63) // 64
@@ -280,6 +279,12 @@ def compose():
     canvas.draw_text(date, date_start, 106, faces["date"])
     canvas.fill_rect(MARGIN, 131, RIGHT - MARGIN, 2, INK)
     canvas.fill_rect(MARGIN, 138, RIGHT - MARGIN, 1, RULE)
+
+
+def compose():
+    faces = load_typefaces()
+    canvas = Canvas()
+    draw_masthead(canvas, faces)
     for number, story in enumerate(STORIES):
         row, column = divmod(number, 2)
         draw_card(canvas, faces, story,
